@@ -16,6 +16,7 @@ struct Vec3 {
     Vec3 operator-()              const { return {-x,    -y,    -z   }; }
 
     Vec3& operator+=(const Vec3& b) { x+=b.x; y+=b.y; z+=b.z; return *this; }
+    Vec3& operator-=(const Vec3& b) { x-=b.x; y-=b.y; z-=b.z; return *this; }
 
     float dot(const Vec3& b)  const { return x*b.x + y*b.y + z*b.z; }
     Vec3  cross(const Vec3& b) const {

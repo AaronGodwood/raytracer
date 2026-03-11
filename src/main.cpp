@@ -2,17 +2,19 @@
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <vector>
 
 #include "rgb.h"
-#include "camera.h"
+#include "cam_state.h"
 #include "scene.h"
 
 // ── window / buffer dimensions ────────────────────────────────────────────────
-static constexpr int WIDTH  = 800;
-static constexpr int HEIGHT = 600;
+static constexpr int   WIDTH  = 800;
+static constexpr int   HEIGHT = 600;
+static constexpr float ASPECT = static_cast<float>(WIDTH) / HEIGHT;
 
 // ── fullscreen-quad shaders ───────────────────────────────────────────────────
 // The quad fills NDC [-1,1]² and maps UV (0,0)→bottom-left.
@@ -86,21 +88,42 @@ static GLuint build_program() {
 static Scene build_scene() {
     Scene s;
 
-    // Sphere — red/orange, shiny
+    // Centre sphere — orange/red, shiny
     s.spheres.push_back(Sphere{
         Vec3{0.0f, 0.0f, -1.0f}, 0.5f,
-        Material{Vec3{0.9f, 0.3f, 0.1f}, 0.05f, 0.8f, 0.6f, 64.0f}
+        Material{Vec3{0.9f, 0.3f, 0.1f}, 0.05f, 0.8f, 0.7f, 64.0f}
+    });
+    // Left sphere — blue, matte
+    s.spheres.push_back(Sphere{
+        Vec3{-1.1f, 0.0f, -1.2f}, 0.45f,
+        Material{Vec3{0.2f, 0.4f, 0.9f}, 0.05f, 0.9f, 0.2f, 8.0f}
+    });
+    // Right sphere — green, semi-shiny
+    s.spheres.push_back(Sphere{
+        Vec3{1.1f, 0.0f, -1.2f}, 0.45f,
+        Material{Vec3{0.2f, 0.8f, 0.3f}, 0.05f, 0.8f, 0.5f, 32.0f}
+    });
+    // Small sphere on top — white, very shiny
+    s.spheres.push_back(Sphere{
+        Vec3{0.0f, 0.9f, -1.0f}, 0.2f,
+        Material{Vec3{0.95f, 0.95f, 0.95f}, 0.05f, 0.5f, 1.0f, 128.0f}
     });
 
-    // Ground plane — grey, matte
+    // Ground plane — warm grey
     s.planes.push_back(Plane{
-        Vec3{0.0f, -0.5f, 0.0f},   // point on plane (sphere sits at y=0, radius=0.5)
-        Vec3{0.0f,  1.0f, 0.0f},   // upward normal
-        Material{Vec3{0.5f, 0.5f, 0.5f}, 0.1f, 0.8f, 0.1f, 4.0f}
+        Vec3{0.0f, -0.5f, 0.0f},
+        Vec3{0.0f,  1.0f, 0.0f},
+        Material{Vec3{0.55f, 0.50f, 0.45f}, 0.1f, 0.8f, 0.05f, 4.0f}
     });
 
     // Key light — warm white, upper right
-    s.lights.push_back(PointLight{Vec3{2.0f, 3.0f, 0.0f}, Vec3{1.0f, 0.95f, 0.8f}, 1.0f});
+    s.lights.push_back(PointLight{
+        Vec3{3.0f, 4.0f, 1.0f}, Vec3{1.0f, 0.95f, 0.8f}, 1.0f
+    });
+    // Fill light — cool blue, upper left, dimmer
+    s.lights.push_back(PointLight{
+        Vec3{-3.0f, 3.0f, 0.5f}, Vec3{0.6f, 0.7f, 1.0f}, 0.4f
+    });
 
     return s;
 }
@@ -118,21 +141,43 @@ static RGB trace(const Ray& ray) {
         Vec3 colour   = shade(*hit, kScene, view_dir);
         return {to_byte(colour.x), to_byte(colour.y), to_byte(colour.z)};
     }
-    // Sky gradient: dark blue at horizon, slightly lighter at top
+    // Sky gradient: dark blue at horizon, lighter at top
     float t = 0.5f * (ray.direction.normalize().y + 1.0f);
-    Vec3 sky = Vec3{0.05f, 0.07f, 0.12f} * (1.0f - t) + Vec3{0.15f, 0.2f, 0.35f} * t;
+    Vec3 sky = Vec3{0.05f, 0.07f, 0.12f} * (1.0f - t) + Vec3{0.2f, 0.25f, 0.45f} * t;
     return {to_byte(sky.x), to_byte(sky.y), to_byte(sky.z)};
 }
 
 static void render(std::vector<RGB>& buf, const Camera& cam) {
     for (int y = 0; y < HEIGHT; ++y) {
         for (int x = 0; x < WIDTH; ++x) {
-            // (0,0) is top-left in our buffer; camera uses (0,0) = bottom-left
             float u = (x + 0.5f) / WIDTH;
             float v = 1.0f - (y + 0.5f) / HEIGHT;
             buf[y * WIDTH + x] = trace(cam.ray_at(u, v));
         }
     }
+}
+
+// Returns true if any camera-controlling key is held.
+static bool handle_input(GLFWwindow* window, CamState& cam) {
+    bool dirty = false;
+    auto key = [&](int k) { return glfwGetKey(window, k) == GLFW_PRESS; };
+
+    if (key(GLFW_KEY_LEFT))  { cam.yaw   -= CamState::kOrbitSpeed; dirty = true; }
+    if (key(GLFW_KEY_RIGHT)) { cam.yaw   += CamState::kOrbitSpeed; dirty = true; }
+    if (key(GLFW_KEY_UP))    { cam.pitch += CamState::kOrbitSpeed; dirty = true; }
+    if (key(GLFW_KEY_DOWN))  { cam.pitch -= CamState::kOrbitSpeed; dirty = true; }
+
+    cam.pitch = std::clamp(cam.pitch, -CamState::kPitchLimit, CamState::kPitchLimit);
+
+    Vec3 fwd_h = cam.forward_h();
+    Vec3 right = cam.right();
+
+    if (key(GLFW_KEY_W)) { cam.target += fwd_h * CamState::kMoveSpeed; dirty = true; }
+    if (key(GLFW_KEY_S)) { cam.target -= fwd_h * CamState::kMoveSpeed; dirty = true; }
+    if (key(GLFW_KEY_D)) { cam.target += right * CamState::kMoveSpeed; dirty = true; }
+    if (key(GLFW_KEY_A)) { cam.target -= right * CamState::kMoveSpeed; dirty = true; }
+
+    return dirty;
 }
 
 // ── main ──────────────────────────────────────────────────────────────────────
@@ -173,16 +218,9 @@ int main() {
     GLuint vao;
     glGenVertexArrays(1, &vao);
 
-    Camera cam{
-        Vec3{0, 0, 0},               // origin
-        Vec3{0, 0, -1},              // target
-        Vec3{0, 1, 0},               // up
-        60.0f,
-        static_cast<float>(WIDTH) / HEIGHT
-    };
-
+    CamState cam_state;
     std::vector<RGB> pixels(WIDTH * HEIGHT);
-    render(pixels, cam);
+    bool dirty = true; // render on first frame
 
     GLuint tex;
     glGenTextures(1, &tex);
@@ -190,7 +228,7 @@ int main() {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, WIDTH, HEIGHT, 0,
-                 GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
+                 GL_RGB, GL_UNSIGNED_BYTE, nullptr);
 
     glUseProgram(program);
     glUniform1i(glGetUniformLocation(program, "framebuffer"), 0);
@@ -201,10 +239,21 @@ int main() {
         if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS)
             glfwSetWindowShouldClose(window, GLFW_TRUE);
 
+        if (handle_input(window, cam_state))
+            dirty = true;
+
+        if (dirty) {
+            Camera cam = cam_state.make_camera(ASPECT);
+            render(pixels, cam);
+            glBindTexture(GL_TEXTURE_2D, tex);
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, WIDTH, HEIGHT,
+                            GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
+            dirty = false;
+        }
+
         glClear(GL_COLOR_BUFFER_BIT);
         glBindVertexArray(vao);
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-
         glfwSwapBuffers(window);
     }
 
