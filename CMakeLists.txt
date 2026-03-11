@@ -36,6 +36,10 @@ add_executable(test_lighting tests/test_lighting.cpp)
 target_include_directories(test_lighting PRIVATE src)
 add_test(NAME lighting COMMAND test_lighting)
 
+add_executable(test_cam_state tests/test_cam_state.cpp)
+target_include_directories(test_cam_state PRIVATE src)
+add_test(NAME cam_state COMMAND test_cam_state)
+
 # Copy glfw3.dll next to the exe on Windows
 if(WIN32)
     add_custom_command(TARGET raytracer POST_BUILD
