@@ -1,9 +1,8 @@
 #pragma once
 
-#include <cstdint>
 #include <vector>
 
-struct RGB { uint8_t r, g, b; };
+#include "rgb.h"
 
 // Fill buf with a UV gradient: red increases left→right, green increases top→down,
 // blue is constant 128. buf must have width*height elements.

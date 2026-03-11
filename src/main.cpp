@@ -1,11 +1,14 @@
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <vector>
 
-#include "pixel_buffer.h"
+#include "rgb.h"
+#include "camera.h"
+#include "shapes.h"
 
 // ── window / buffer dimensions ────────────────────────────────────────────────
 static constexpr int WIDTH  = 800;
@@ -18,7 +21,6 @@ static const char* kVertSrc = R"glsl(
 #version 330 core
 out vec2 uv;
 void main() {
-    // Two triangles covering the screen, generated from vertex ID
     vec2 pos = vec2((gl_VertexID & 1) * 2 - 1,
                     (gl_VertexID >> 1) * 2 - 1);
     uv  = pos * 0.5 + 0.5;
@@ -37,7 +39,7 @@ void main() {
 }
 )glsl";
 
-// ── helpers ───────────────────────────────────────────────────────────────────
+// ── GL helpers ────────────────────────────────────────────────────────────────
 static GLuint compile_shader(GLenum type, const char* src) {
     GLuint s = glCreateShader(type);
     glShaderSource(s, 1, &src, nullptr);
@@ -80,6 +82,37 @@ static GLuint build_program() {
     return p;
 }
 
+// ── scene ─────────────────────────────────────────────────────────────────────
+static const Sphere kSphere{
+    Vec3{0.0f, 0.0f, -1.0f},
+    0.5f,
+    Material{Vec3{1,1,1}, 0.1f, 0.9f, 0.5f, 32.0f}
+};
+
+// Returns the RGB colour for a single ray.
+static RGB trace(const Ray& ray) {
+    auto hit = kSphere.hit(ray, 0.001f, 1e9f);
+    if (hit) {
+        // White sphere: map outward normal to 0–1 RGB
+        Vec3 n = hit->normal * 0.5f + Vec3{0.5f, 0.5f, 0.5f};
+        auto to_byte = [](float f) {
+            return static_cast<uint8_t>(std::min(255.0f, f * 255.0f + 0.5f));
+        };
+        return {to_byte(n.x), to_byte(n.y), to_byte(n.z)};
+    }
+    return {0, 0, 0}; // black background
+}
+
+static void render(std::vector<RGB>& buf, const Camera& cam) {
+    for (int y = 0; y < HEIGHT; ++y) {
+        for (int x = 0; x < WIDTH; ++x) {
+            // (0,0) is top-left in our buffer; camera uses (0,0) = bottom-left
+            float u = (x + 0.5f) / WIDTH;
+            float v = 1.0f - (y + 0.5f) / HEIGHT;
+            buf[y * WIDTH + x] = trace(cam.ray_at(u, v));
+        }
+    }
+}
 
 // ── main ──────────────────────────────────────────────────────────────────────
 int main() {
@@ -101,7 +134,7 @@ int main() {
     }
 
     glfwMakeContextCurrent(window);
-    glfwSwapInterval(1); // vsync
+    glfwSwapInterval(1);
 
     if (!gladLoadGLLoader(reinterpret_cast<GLADloadproc>(glfwGetProcAddress))) {
         std::fprintf(stderr, "GLAD init failed\n");
@@ -110,7 +143,6 @@ int main() {
         return 1;
     }
 
-    // Build shader program and create a dummy VAO (required for core profile)
     GLuint program = build_program();
     if (!program) {
         glfwDestroyWindow(window);
@@ -120,11 +152,17 @@ int main() {
     GLuint vao;
     glGenVertexArrays(1, &vao);
 
-    // Allocate pixel buffer and fill with gradient
-    std::vector<RGB> pixels(WIDTH * HEIGHT);
-    fill_gradient(pixels, WIDTH, HEIGHT);
+    Camera cam{
+        Vec3{0, 0, 0},               // origin
+        Vec3{0, 0, -1},              // target
+        Vec3{0, 1, 0},               // up
+        60.0f,
+        static_cast<float>(WIDTH) / HEIGHT
+    };
 
-    // Create texture for the framebuffer
+    std::vector<RGB> pixels(WIDTH * HEIGHT);
+    render(pixels, cam);
+
     GLuint tex;
     glGenTextures(1, &tex);
     glBindTexture(GL_TEXTURE_2D, tex);
@@ -136,19 +174,12 @@ int main() {
     glUseProgram(program);
     glUniform1i(glGetUniformLocation(program, "framebuffer"), 0);
 
-    // ── render loop ───────────────────────────────────────────────────────────
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();
 
         if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS)
             glfwSetWindowShouldClose(window, GLFW_TRUE);
 
-        // Upload pixel buffer to texture (will be a real render call later)
-        glBindTexture(GL_TEXTURE_2D, tex);
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, WIDTH, HEIGHT,
-                        GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
-
-        // Draw fullscreen quad (6 vertices, no VBO needed — positions from vertex ID)
         glClear(GL_COLOR_BUFFER_BIT);
         glBindVertexArray(vao);
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
@@ -156,7 +187,6 @@ int main() {
         glfwSwapBuffers(window);
     }
 
-    // Cleanup
     glDeleteTextures(1, &tex);
     glDeleteVertexArrays(1, &vao);
     glDeleteProgram(program);
