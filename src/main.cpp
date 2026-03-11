@@ -8,7 +8,7 @@
 
 #include "rgb.h"
 #include "camera.h"
-#include "shapes.h"
+#include "scene.h"
 
 // ── window / buffer dimensions ────────────────────────────────────────────────
 static constexpr int WIDTH  = 800;
@@ -83,24 +83,45 @@ static GLuint build_program() {
 }
 
 // ── scene ─────────────────────────────────────────────────────────────────────
-static const Sphere kSphere{
-    Vec3{0.0f, 0.0f, -1.0f},
-    0.5f,
-    Material{Vec3{1,1,1}, 0.1f, 0.9f, 0.5f, 32.0f}
-};
+static Scene build_scene() {
+    Scene s;
 
-// Returns the RGB colour for a single ray.
+    // Sphere — red/orange, shiny
+    s.spheres.push_back(Sphere{
+        Vec3{0.0f, 0.0f, -1.0f}, 0.5f,
+        Material{Vec3{0.9f, 0.3f, 0.1f}, 0.05f, 0.8f, 0.6f, 64.0f}
+    });
+
+    // Ground plane — grey, matte
+    s.planes.push_back(Plane{
+        Vec3{0.0f, -0.5f, 0.0f},   // point on plane (sphere sits at y=0, radius=0.5)
+        Vec3{0.0f,  1.0f, 0.0f},   // upward normal
+        Material{Vec3{0.5f, 0.5f, 0.5f}, 0.1f, 0.8f, 0.1f, 4.0f}
+    });
+
+    // Key light — warm white, upper right
+    s.lights.push_back(PointLight{Vec3{2.0f, 3.0f, 0.0f}, Vec3{1.0f, 0.95f, 0.8f}, 1.0f});
+
+    return s;
+}
+
+static const Scene kScene = build_scene();
+
+static uint8_t to_byte(float f) {
+    return static_cast<uint8_t>(std::min(255.0f, f * 255.0f + 0.5f));
+}
+
 static RGB trace(const Ray& ray) {
-    auto hit = kSphere.hit(ray, 0.001f, 1e9f);
+    auto hit = kScene.hit(ray, 0.001f, 1e9f);
     if (hit) {
-        // White sphere: map outward normal to 0–1 RGB
-        Vec3 n = hit->normal * 0.5f + Vec3{0.5f, 0.5f, 0.5f};
-        auto to_byte = [](float f) {
-            return static_cast<uint8_t>(std::min(255.0f, f * 255.0f + 0.5f));
-        };
-        return {to_byte(n.x), to_byte(n.y), to_byte(n.z)};
+        Vec3 view_dir = (-ray.direction).normalize();
+        Vec3 colour   = shade(*hit, kScene, view_dir);
+        return {to_byte(colour.x), to_byte(colour.y), to_byte(colour.z)};
     }
-    return {0, 0, 0}; // black background
+    // Sky gradient: dark blue at horizon, slightly lighter at top
+    float t = 0.5f * (ray.direction.normalize().y + 1.0f);
+    Vec3 sky = Vec3{0.05f, 0.07f, 0.12f} * (1.0f - t) + Vec3{0.15f, 0.2f, 0.35f} * t;
+    return {to_byte(sky.x), to_byte(sky.y), to_byte(sky.z)};
 }
 
 static void render(std::vector<RGB>& buf, const Camera& cam) {
