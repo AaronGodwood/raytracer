@@ -97,6 +97,71 @@ static void test_sphere_tangent() {
     CHECK(h.has_value());
 }
 
+// ── Plane hit ─────────────────────────────────────────────────────────────────
+
+static void test_plane_hit() {
+    // Horizontal plane at y=0, ray coming straight down from above
+    Plane p{Vec3{0,0,0}, Vec3{0,1,0}, white_mat()};
+    Ray   r{Vec3{0,5,0}, Vec3{0,-1,0}};
+    auto  h = p.hit(r, 0.001f, 1e9f);
+    CHECK(h.has_value());
+    CHECK(approx(h->t, 5.0f));
+    CHECK(approx_vec(h->point, {0,0,0}));
+}
+
+static void test_plane_normal_faces_ray() {
+    // Normal should flip to face the incoming ray
+    Plane p{Vec3{0,0,0}, Vec3{0,1,0}, white_mat()};
+
+    // Ray from above: normal should point up (+Y)
+    Ray above{Vec3{0,5,0}, Vec3{0,-1,0}};
+    auto h_above = p.hit(above, 0.001f, 1e9f);
+    CHECK(h_above.has_value());
+    CHECK(h_above->normal.y > 0.0f);
+
+    // Ray from below: normal should point down (-Y)
+    Ray below{Vec3{0,-5,0}, Vec3{0,1,0}};
+    auto h_below = p.hit(below, 0.001f, 1e9f);
+    CHECK(h_below.has_value());
+    CHECK(h_below->normal.y < 0.0f);
+}
+
+static void test_plane_parallel_miss() {
+    // Ray parallel to plane — no hit
+    Plane p{Vec3{0,0,0}, Vec3{0,1,0}, white_mat()};
+    Ray   r{Vec3{0,1,0}, Vec3{1,0,0}};
+    CHECK(!p.hit(r, 0.001f, 1e9f).has_value());
+}
+
+static void test_plane_behind_ray() {
+    // Plane is behind the ray origin
+    Plane p{Vec3{0,-5,0}, Vec3{0,1,0}, white_mat()};
+    Ray   r{Vec3{0,0,0}, Vec3{0,1,0}}; // ray going up, plane is below
+    CHECK(!p.hit(r, 0.001f, 1e9f).has_value());
+}
+
+static void test_plane_t_max_clip() {
+    Plane p{Vec3{0,0,0}, Vec3{0,1,0}, white_mat()};
+    Ray   r{Vec3{0,5,0}, Vec3{0,-1,0}};
+    CHECK(!p.hit(r, 0.001f, 3.0f).has_value()); // t=5 > t_max=3
+}
+
+static void test_plane_non_unit_normal_normalised() {
+    // Constructor must normalise: passing (0,3,0) should behave the same as (0,1,0)
+    Plane p_scaled{Vec3{0,0,0}, Vec3{0,3,0}, white_mat()};
+    Plane p_unit  {Vec3{0,0,0}, Vec3{0,1,0}, white_mat()};
+
+    CHECK(approx(p_scaled.normal.length(), 1.0f));
+
+    // Both should produce the same hit point and t
+    Ray r{Vec3{0,5,0}, Vec3{0,-1,0}};
+    auto h_s = p_scaled.hit(r, 0.001f, 1e9f);
+    auto h_u = p_unit.hit(r, 0.001f, 1e9f);
+    CHECK(h_s.has_value() && h_u.has_value());
+    CHECK(approx(h_s->t, h_u->t));
+    CHECK(approx_vec(h_s->point, h_u->point));
+}
+
 int main() {
     test_ray_at();
     test_sphere_hit_front();
@@ -106,6 +171,12 @@ int main() {
     test_sphere_t_max_clip();
     test_sphere_normal_unit_length();
     test_sphere_tangent();
+    test_plane_hit();
+    test_plane_normal_faces_ray();
+    test_plane_parallel_miss();
+    test_plane_behind_ray();
+    test_plane_t_max_clip();
+    test_plane_non_unit_normal_normalised();
 
     if (failures == 0) {
         std::printf("All shape tests passed.\n");
