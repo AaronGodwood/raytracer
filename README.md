@@ -71,7 +71,7 @@ This codebase was built almost entirely through Claude Code — Anthropic's CLI 
 
 ### The setup
 
-Two things made the biggest difference: a good `CLAUDE.md` and a set of custom skills.
+Before starting development with Claude Code, I made sure I added two things:
 
 **`CLAUDE.md`** (the per-user config file Claude Code reads on every session) established preferences upfront: functional style over classes where sensible, no unnecessary comments, conventional commits, always run tests before considering a task done. This meant Claude didn't have to be corrected on style repeatedly — it just followed the conventions from the start.
 
